@@ -84,6 +84,14 @@ function union(S, paths, fill) {
   for (const p of paths) { c.beginPath(); p(c); c.lineWidth = S.lw * 2; c.strokeStyle = OUT; c.lineJoin = 'round'; c.stroke(); }
   for (const p of paths) { c.beginPath(); p(c); c.fillStyle = fill; c.fill(); }
 }
+// Touching parts (head + snout + neck) with one outline around all of them, so no seam line
+// runs across a face: every outline first, twice as thick (the fills cover the inner half),
+// then every fill or body in order.
+function merged(S, parts) {
+  const c = S.ctx;
+  for (const { p } of parts) { c.beginPath(); p(c); c.lineWidth = S.lw * 2; c.strokeStyle = OUT; c.lineJoin = 'round'; c.lineCap = 'round'; c.stroke(); }
+  for (const { p, f, draw } of parts) { if (draw) draw(); else { c.beginPath(); p(c); c.fillStyle = f; c.fill(); } }
+}
 function line(S, pts, w, col = OUT) {
   const c = S.ctx;
   c.strokeStyle = col; c.lineWidth = w; c.lineCap = 'round'; c.lineJoin = 'round';
@@ -93,7 +101,7 @@ const skin = (S, y0, y1) => lin(S.ctx, y0, y1, [S.T.light, S.T.body, S.T.body, S
 const NO_PATS = [];
 // Body with gradient, a shine and (from Lv10) spots. `pat` adds a sibling's own pattern
 // (see pattern()) clipped to the same body.
-function bodyPart(S, path, y0, y1, hl, spots = [], fill, pat) {
+function bodyPart(S, path, y0, y1, hl, spots = [], fill, pat, stroke = true) {
   const c = S.ctx, T = S.T;
   c.beginPath(); path(c); c.fillStyle = fill || skin(S, y0, y1); c.fill();
   c.save(); c.beginPath(); path(c); c.clip();
@@ -105,7 +113,7 @@ function bodyPart(S, path, y0, y1, hl, spots = [], fill, pat) {
     for (const [sx, sy, sr] of spots) { c.beginPath(); c.ellipse(sx, sy, sr, sr * 0.8, 0, 0, 7); c.fill(); }
   }
   c.restore();
-  c.beginPath(); path(c); c.lineWidth = S.lw; c.strokeStyle = OUT; c.stroke();
+  if (stroke) { c.beginPath(); path(c); c.lineWidth = S.lw; c.strokeStyle = OUT; c.stroke(); }
 }
 // A faceted rock with one lit face.
 function rock(S, pts, cols) {
@@ -128,10 +136,11 @@ function glow(S, x, y, r, col = '255,245,170') {
 function eyes(S, cx, cy, sc, mood, mouth = true) {
   const c = S.ctx;
   const pts = [[cx - 7 * sc, cy], [cx + 8 * sc, cy]];
+  c.save();
+  c.globalCompositeOperation = 'source-atop'; c.fillStyle = CHEEK; c.globalAlpha = 0.55;
+  for (const [ex, ey] of pts) { c.beginPath(); c.ellipse(ex + (ex > cx ? 3.5 : -3.5) * sc, ey + 8.8 * sc, 3.4 * sc, 2.1 * sc, 0, 0, 7); c.fill(); }
+  c.restore();
   for (const [ex, ey] of pts) {
-    c.fillStyle = CHEEK; c.globalAlpha = 0.6;
-    c.beginPath(); c.ellipse(ex + (ex > cx ? 7 : -6) * sc, ey + 9 * sc, 4 * sc, 2.4 * sc, 0, 0, 7); c.fill();
-    c.globalAlpha = 1;
     c.fillStyle = OUT; c.beginPath(); c.ellipse(ex, ey, 4.6 * sc, 6.6 * sc, 0, 0, 7); c.fill();
     c.fillStyle = WHITE;
     c.beginPath(); c.arc(ex - 1.5 * sc, ey - 2.5 * sc, 1.9 * sc, 0, 7); c.fill();
@@ -709,11 +718,11 @@ const SPECIES = {
     const sx = [0, 26, 32, 38, 43][s], sy = [0, 20, 24, 27, 29][s], by = -13 - s * 2;
     for (const x of [-sx * 0.75, sx * 0.3]) shape(S, rr(x - 6, by - 4, 12, 4 - by, 5), T.dark);
     const hx = sx + 8, hy = by - 6, hr = [0, 11, 12, 13, 14][s];
-    shape(S, tapered([[sx * 0.5, by - 2], [hx - 4, hy]], [12, 11]), T.body);
+    const neckP = tapered([[sx * 0.5, by - 2], [hx - 4, hy]], [12, 11]), headP = ell(hx, hy, hr, hr * 0.9);
     if (s >= 3 && kind === 'tree') shape(S, poly([[hx - 5, hy - hr * 0.7], [hx - 1, hy - hr - 7 - (s - 3) * 5], [hx + 4, hy - hr * 0.75]]), lin(c, hy - hr - 12, hy, WOOD));
     if (kind === 'lantern') lure(S, [[hx - 1, hy - hr * 0.8], [hx + 1, hy - hr - 7 - s * 1.5], [hx + hr + 2, hy - hr - 8 - s * 1.5]], 2.6 + s * 0.5);
     if (kind === 'pine') for (const a of [-0.55, -0.1, 0.35]) shape(S, tapered([[hx - 2 + a * 5, hy - hr * 0.6], [hx - 2 + a * 13, hy - hr - 5 - s * 1.5]], [4.5, 1.5]), PINE[2]);
-    bodyPart(S, ell(hx, hy, hr, hr * 0.9), hy - hr, hy + hr, [hx - 4, hy - 5, 4]);
+    merged(S, [{ p: neckP, f: T.body }, { p: headP, draw: () => bodyPart(S, headP, hy - hr, hy + hr, [hx - 4, hy - 5, 4], [], undefined, undefined, false) }]);
     if (kind === 'shroom') mushroom(S, hx - hr * 0.5, hy - hr * 0.7, 9 + s * 1.6, 9 + s * 1.6, V.cap, -0.35);
     if (kind === 'cactus') flower(S, hx - hr * 0.62, hy - hr * 0.68, 2.6 + s * 0.35);
     eyes(S, hx + 2, hy - 2, 0.72, 'determined');
@@ -1019,13 +1028,12 @@ const SPECIES = {
     for (const x of [-dx * 0.45, dx * 0.6]) shape(S, rr(x - 7, by - 2, 13, 2 - by, 4), T.body);
     const hx = dx + 4, hy = by - 6;
     if (s >= 2) {
-      const fr = [0, 0, 17, 23, 29][s], fk = V.frill;
+      const fr = [0, 0, 12, 15, 18][s], fk = V.frill;
       const pts = [];
       if (fk === 'round') { for (let i = 0; i <= 12; i++) { const a = -Math.PI * 0.95 + i * Math.PI * 0.8 / 12; pts.push([hx - 6 + Math.cos(a) * fr * (i % 2 ? 0.9 : 1.02), hy - 2 + Math.sin(a) * fr * (i % 2 ? 0.9 : 1.02)]); } }
       else { const sp = fk === 'tall' ? 1.4 : 1.12; for (let i = 0; i <= 6; i++) { const a = -Math.PI * 0.95 + i * Math.PI * 0.8 / 6; pts.push([hx - 6 + Math.cos(a) * fr * (i % 2 ? sp : 1), hy - 2 + Math.sin(a) * fr * (i % 2 ? sp : 1)]); } }
       rock(S, [[hx - 6, hy + 4], ...pts]);
       if (fk === 'round') { c.strokeStyle = hexA(T.dark, 0.6); c.lineWidth = S.lw * 0.6; c.beginPath(); c.arc(hx - 6, hy - 2, fr * 0.6, -Math.PI * 0.95, -Math.PI * 0.15); c.stroke(); }
-      if (s >= 3) crystal(S, hx - 10, hy - fr * 0.45, 0.5 + (s - 3) * 0.2, -0.5);
     }
     if (V.ears) for (const [x, a] of [[hx - 6, -0.5], [hx + 1, -0.1]]) shape(S, ell(x, hy - 9, 4.2, 5.2, a), lin(c, hy - 14, hy - 4, [T.light, T.body]));
     shape(S, c2 => { c2.moveTo(hx - 10, hy - 9); c2.quadraticCurveTo(hx + 4, hy - 13, hx + 17, hy + 2); c2.quadraticCurveTo(hx + 8, hy + 8, hx - 10, hy + 8); c2.closePath(); }, lin(c, hy - 12, hy + 8, [T.light, T.body]));
@@ -1115,11 +1123,6 @@ const SPECIES = {
     const slug = V.slug || ['#e7d8c3', '#c3ad90', '#8f7a60'];
     shape(S, tapered([[-bl, -3], [-bl * 0.3, -5], [bl * 0.35, -6], [bl * 0.7, -11], [bl * 0.8, -19]], [4, 10, 11, 12, 13]), lin(c, -28, 0, slug));
     const hx = bl * 0.8, hy = -21;
-    const e1 = [hx - 3, hy - 11 - s * 2], e2 = [hx + 6, hy - 9 - s * 2];
-    for (const p of [e1, e2]) { line(S, [[hx, hy - 1], [p[0] - 1, hy - 6], p], S.lw * 2.2); line(S, [[hx, hy - 1], [p[0] - 1, hy - 6], p], S.lw * 0.9, slug[1]); }
-    eyeBall(S, e1[0], e1[1], 4 + s * 0.3); eyeBall(S, e2[0], e2[1], 4.4 + s * 0.3);
-    if (s === 4) { crystal(S, e1[0] - 1, e1[1] - 4, 0.3, -0.3); crystal(S, e2[0] + 1, e2[1] - 4, 0.3, 0.3); }
-    c.strokeStyle = OUT; c.lineWidth = S.lw * 0.7; c.beginPath(); c.arc(hx + 5, hy + 3, 3, 0.2, Math.PI - 0.4); c.stroke();
     const shx = -bl * 0.2, shy = -10, sp = V.shellPat;
     if (s <= 1) {
       const r = s ? 17 : 12, cx = shx, cy = shy - r * 0.85;
@@ -1130,7 +1133,7 @@ const SPECIES = {
       spiral(S, cx, cy, r * 0.7);
     } else {
       const L = [0, 0, 34, 40, 47][s], Wd = [0, 0, 16, 19, 22][s];
-      c.save(); c.translate(shx - 8, shy - 8); c.rotate(-0.42);
+      c.save(); c.translate(shx - 12, shy - 6); c.rotate(-0.78);
       if (s === 4) for (const [x, a] of [[L * 0.12, -0.5], [L * 0.42, -0.15], [L * 0.7, 0.2]]) crystal(S, x, -Wd * 0.75, 0.75, a);
       if (sp === 'knobs') for (let i = 0; i < 3 + s; i++) spike(S, -4 + i * L * 0.95 / (2 + s), -Wd * 0.85 + i * 0.6, 0.45 + s * 0.06, -0.2);
       const pts = [[-6, -Wd], [L * 0.5, -Wd * 0.78], [L, -Wd * 0.45], [L, Wd * 0.45], [L * 0.5, Wd * 0.78], [-6, Wd], [-13, 0]];
@@ -1145,6 +1148,13 @@ const SPECIES = {
       if (s === 4) shape(S, ell(L - 3, 0, 3, Wd * 0.55), lin(c, -Wd, Wd, [WHITE, T.acc, T.acc2]));
       c.restore();
     }
+    // the head and eye stalks go in front of the shell, so the turret never hides the face
+    if (s >= 2) shape(S, ell(hx - 1, hy + 3, 7 + s, 6.5 + s * 0.8), lin(c, hy - 5, hy + 10, slug));
+    const e1 = [hx - 3, hy - 11 - s * 2], e2 = [hx + 6, hy - 9 - s * 2];
+    for (const p of [e1, e2]) { line(S, [[hx, hy - 1], [p[0] - 1, hy - 6], p], S.lw * 2.2); line(S, [[hx, hy - 1], [p[0] - 1, hy - 6], p], S.lw * 0.9, slug[1]); }
+    eyeBall(S, e1[0], e1[1], 4 + s * 0.3); eyeBall(S, e2[0], e2[1], 4.4 + s * 0.3);
+    if (s === 4) { crystal(S, e1[0] - 1, e1[1] - 4, 0.3, -0.3); crystal(S, e2[0] + 1, e2[1] - 4, 0.3, 0.3); }
+    c.strokeStyle = OUT; c.lineWidth = S.lw * 0.7; c.beginPath(); c.arc(hx + 5, hy + 3, 3, 0.2, Math.PI - 0.4); c.stroke();
   },
   // 🪨 바위 · 캐논 — a pebble that becomes a golem lifting a boulder to throw.
   // Siblings: V.form = golem / cairn (stacked pebbles) / brick / crystal / moss.
@@ -1252,12 +1262,15 @@ const SPECIES = {
     if (V.wings && s >= 1) for (const [a, k] of [[-2.2, 1], [-1.8, 0.85]]) { c.save(); c.translate(-R * 0.2, cy - R * 0.6); c.rotate(a); shape(S, ell(R * 0.45 * k, 0, R * 0.48 * k, R * 0.26 * k), 'rgba(235,250,255,0.75)'); c.restore(); }
     feet(S, R * 0.45);
     if (V.ears) for (const x of [R * 0.05, R * 0.5]) { shape(S, ell(x, cy - R * 0.85, R * 0.24, R * 0.26), lin(c, cy - R, cy - R * 0.6, [T.light, T.body])); shape(S, ell(x, cy - R * 0.82, R * 0.12, R * 0.14), CHEEK, false); }
+    const muz = ell(R * 0.84, cy + R * 0.26, R * 0.34, R * 0.25, -0.12);
+    c.beginPath(); muz(c); c.lineWidth = S.lw * 2; c.strokeStyle = OUT; c.stroke(); // its outline, under the body
     bodyPart(S, ell(0, cy, R, R * 0.95), cy - R, cy + R, [-R * 0.3, cy - R * 0.5, R * 0.3], [], undefined, patIn(S, [-R, cy - R, R, cy + R]));
     shape(S, ell(R * 0.35, cy + R * 0.28, R * 0.55, R * 0.5), T.light, false);
     if (V.antenna) for (const dx of [0.1, 0.42]) { line(S, [[R * dx, cy - R * 0.85], [R * dx + 2, cy - R * 1.25], [R * dx + 5, cy - R * 1.35]], S.lw * 0.9); shape(S, ell(R * dx + 5, cy - R * 1.35, 2.2, 2.2), OUT, false); }
-    shape(S, ell(R * 0.98, cy + R * 0.2, R * 0.3, R * 0.24), T.light);
-    shape(S, ell(R * 1.22, cy + R * 0.12, 2.8, 2.3), OUT, false);
-    eyes(S, R * 0.35, cy - R * 0.12, 0.82 + s * 0.04, 'determined', false);
+    shape(S, muz, T.light, false);
+    shape(S, ell(R * 1.12, cy + R * 0.17, 2.9, 2.3), OUT, false);
+    line(S, [[R * 0.86, cy + R * 0.38], [R * 0.97, cy + R * 0.42], [R * 1.06, cy + R * 0.36]], S.lw * 0.7);
+    eyes(S, R * 0.4, cy - R * 0.14, 0.82 + s * 0.04, 'determined', false);
     if (s >= 3) {
       const sx = R + 18, sh = R * 1.15 + (s - 3) * 9, sw = 11 + (s - 3) * 5, fk = V.field;
       if (fk === 'hex') {
@@ -1332,21 +1345,27 @@ const SPECIES = {
     bodyPart(S, ell(-2, cy, bw, bh, -0.08), cy - bh, cy + bh, [-bw * 0.4, cy - bh * 0.5, 6], [[-bw * 0.5, cy - 2, 3], [-bw * 0.2, cy + 2, 2.5]], undefined, patIn(S, [-bw - 2, cy - bh, bw - 2, cy + bh]));
     leg(-bw * 0.4, T.body, 1); leg(bw * 0.7, T.body, -1);
     const hx = bw * 0.85 + 5, hy = cy - bh * 0.95, hr = [0, 12, 13, 14.5, 16][s];
-    shape(S, tapered([[bw * 0.45, cy - 2], [hx - 3, hy + 4]], [17, 14]), T.body);
-    shape(S, ell(bw * 0.62, cy + 1, bh * 0.75, bh * 0.85), V.muzzle || T.light);
     if (V.mane) {
       // A spiky lightning mane all around the head.
       const mr = hr * (1.45 + s * 0.08);
       shape(S, starP(hx - 2, hy + 1, mr, mr * 0.7, 9 + s * 2, s * 0.2), maneCol());
-    } else if (s >= 3) for (let i = 0; i < 3 + (s - 3) * 2; i++) bolt(S, hx - hr - 4 + i * 2.5, hy + hr * 0.9 - i * 3.5, 0.42, -1.7 + i * 0.22);
+    } else if (s >= 3) {
+      // a soft ruff behind the head and down the neck (it used to cross the cheek)
+      const mr = hr * (1.15 + (s - 3) * 0.15);
+      shape(S, starP(hx - hr * 0.55, hy + hr * 0.25, mr, mr * 0.72, 8 + s, 0.4), lin(c, hy - mr, hy + mr, [WHITE, T.light]));
+    }
     if (V.ears === 'round') roundEars(hx - 2, hy - hr * 0.62, 0.55 + s * 0.07);
     else ears(S, hx - 2, hy - hr * 0.7, (0.5 + s * 0.08) * (V.earK || 1));
-    bodyPart(S, ell(hx, hy, hr * 1.05, hr), hy - hr, hy + hr, [hx - 4, hy - 5, 4], [], undefined, patIn(S, [hx - hr, hy - hr, hx + hr, hy - hr * 0.1], 'headPat'));
     if (V.cheeks) for (const k of [0, 1]) shape(S, poly([[hx - hr * 0.6, hy + hr * 0.1 + k * 5], [hx - hr * 1.25, hy + hr * 0.45 + k * 5], [hx - hr * 0.5, hy + hr * 0.6 + k * 5]]), T.light);
-    shape(S, tapered([[hx + hr * 0.45, hy + 1], [hx + hr * 1.6, hy + 4]], [hr * 0.95, 4]), V.muzzle || T.light);
-    shape(S, ell(hx + hr * 1.55, hy + 3, 2.4, 2), OUT, false);
+    const neck = tapered([[bw * 0.45, cy - 2], [hx - 3, hy + 4]], [17, 14]);
+    const chest = ell(bw * 0.62, cy + 1, bh * 0.75, bh * 0.85);
+    const head = ell(hx, hy, hr * 1.05, hr);
+    const muz = tapered([[hx + hr * 0.25, hy + hr * 0.28], [hx + hr * 0.95, hy + hr * 0.36], [hx + hr * 1.5, hy + hr * 0.42]], [hr * 0.95, hr * 0.62, hr * 0.3]);
+    merged(S, [{ p: neck, f: T.body }, { p: chest, f: V.muzzle || T.light }, { p: head, draw: () => bodyPart(S, head, hy - hr, hy + hr, [hx - 4, hy - 5, 4], [], undefined, patIn(S, [hx - hr, hy - hr, hx + hr, hy - hr * 0.1], 'headPat'), false) }, { p: muz, f: V.muzzle || T.light }]);
+    shape(S, ell(hx + hr * 1.5, hy + hr * 0.33, 2.5, 2), OUT, false);
+    line(S, [[hx + hr * 0.95, hy + hr * 0.62], [hx + hr * 1.3, hy + hr * 0.6]], S.lw * 0.7);
     if (s === 4) bolt(S, hx + 1, hy - hr + 3, 0.5, 0.5, [WHITE, T.light, T.body]);
-    eyes(S, hx + 1, hy - 1, 0.66, 'angry', false);
+    eyes(S, hx + 1, hy - hr * 0.12, 0.66, 'angry', false);
   },
   // ⚡ 전기 · 슈터 — a glowing grub that becomes a firefly, then a dragonfly.
   // Siblings: V.bug = bee / butterfly / ladybug / moth (wings, belly and antennae change).
@@ -1473,7 +1492,7 @@ const SPECIES = {
     const bc = V.bell || ['rgba(255,255,248,0.95)', 'rgba(255,248,200,0.9)', 'rgba(255,224,110,0.9)'];
     shape(S, bell, lin(c, cy - R * tall, cy + R, bc));
     if (V.bellPat) { c.save(); c.beginPath(); bell(c); c.clip(); pattern(S, { ...V.bellPat, box: [-R * wide, cy - R * tall, R * wide, cy + R * 0.6] }); c.restore(); c.beginPath(); bell(c); c.lineWidth = S.lw; c.strokeStyle = OUT; c.stroke(); }
-    else line(S, [[-R * 0.35, cy + R * 0.3], [-R * 0.25, cy - R * 0.1], [-R * 0.1, cy + R * 0.05], [R * 0.05, cy - R * 0.15], [R * 0.2, cy + R * 0.05], [R * 0.32, cy + R * 0.3]], S.lw * 0.8, T.acc);
+    else line(S, [[-R * 0.3, cy - R * 0.5], [-R * 0.18, cy - R * 0.72], [-R * 0.05, cy - R * 0.56], [R * 0.08, cy - R * 0.76], [R * 0.2, cy - R * 0.58], [R * 0.3, cy - R * 0.72]], S.lw * 0.75, T.acc);
     c.fillStyle = 'rgba(255,255,255,0.8)'; c.beginPath(); c.ellipse(-R * 0.45, cy - R * 0.45 * tall, R * 0.18, R * 0.3, -0.5, 0, 7); c.fill();
     eyes(S, R * 0.15, cy - R * 0.2, 0.8 + s * 0.05, 'calm');
   },
@@ -1559,17 +1578,16 @@ const SPECIES = {
     bodyPart(S, egg(0, -Hh * 0.47, bw, Hh * 0.46), -Hh * 0.93, 0, [-bw * 0.35, -Hh * 0.7, bw * 0.35], [[-bw * 0.55, -Hh * 0.5, 3], [-bw * 0.4, -Hh * 0.35, 2.5]], undefined, patIn(S, [-bw, -Hh * 0.93, bw, 0]));
     shape(S, egg(bw * 0.25, -Hh * 0.38, bw * 0.62, Hh * 0.32), V.belly || T.light, false);
     if (kind === 'orca') shape(S, ell(-bw * 0.1, -Hh * 0.74, bw * 0.28, Hh * 0.06, -0.3), WHITE, false);
-    if (s >= 3) for (const k of [0, 1, 2]) line(S, [[-bw * 0.15 + k * 4, -Hh * 0.6], [-bw * 0.2 + k * 4, -Hh * 0.5]], S.lw * 0.7);
     if (kind === 'narwhal') narwhalHorn(S, bw * 0.15, -Hh * 0.9, 12 + s * 6, 0.4);
-    const mx = bw * 0.35, my = -Hh * 0.55, mw = 8 + s * 2;
+    const mx = bw * 0.38, my = -Hh * 0.57, mw = 7 + s * 1.6;
     shape(S, c2 => { c2.moveTo(mx - mw * 0.3, my); c2.quadraticCurveTo(mx + mw * 0.4, my + 7 + s, mx + mw, my - 1); c2.closePath(); }, OUT, false);
     c.fillStyle = WHITE;
     for (let i = 0; i < 3 + s; i++) { const x = mx - mw * 0.2 + i * (mw * 1.1) / (3 + s); c.beginPath(); c.moveTo(x, my - 0.5); c.lineTo(x + 2.2, my - 0.5); c.lineTo(x + 1.1, my + 3); c.closePath(); c.fill(); }
     eyes(S, bw * 0.25, -Hh * 0.72, 0.8, 'angry', false);
     const blade = (x, y, l) => shape(S, c2 => { c2.moveTo(x, y); c2.quadraticCurveTo(x + l * 0.6, y - l * 0.4, x + l, y - l * 0.15); c2.quadraticCurveTo(x + l * 0.5, y + 2, x, y + 6); c2.closePath(); }, lin(c, y - l * 0.4, y + 6, [WHITE, T.light, T.body]));
     const bl = [0, 10, 18, 24, 30][s];
-    if (s === 4) blade(-2, -Hh * 0.46, bl * 0.9);
-    blade(bw * 0.45, -Hh * 0.4, bl);
+    if (s === 4) blade(-2, -Hh * 0.36, bl * 0.9);
+    blade(bw * 0.5, -Hh * 0.33, bl);
   },
   // 💧 물 · 슈터 — a curled shrimp that becomes a pistol shrimp with a water-gun claw.
   // Siblings: V.kind = crayfish (spiky, two claws) / banded / glass (glowing dots) / mantis
@@ -1702,9 +1720,12 @@ const SPECIES = {
     const hx = 3, hy = -Hh * 0.8, hr = 11 + s;
     if (helm === 'plume' && s >= 1) plumeCrest(S, hx - 2, hy - hr * (s >= 2 ? 1.05 : 0.8), 12 + s * 4, V.plume);
     if (helm === 'ember' && s >= 2) { flame(S, hx - 4, hy - hr * 0.9, 16 + s * 3, 6, -6); flame(S, hx + 3, hy - hr * 0.95, 12 + s * 2, 5, -3); }
-    bodyPart(S, ell(hx, hy, hr, hr * 0.92), hy - hr, hy + hr, [hx - 4, hy - 5, 4]);
-    shape(S, tapered([[hx + hr * 0.5, hy + 3], [hx + hr * 1.25, hy + 5]], [hr * 0.9, hr * 0.6]), T.body);
-    eyes(S, hx + 3, hy, 0.75, 'determined', false);
+    const head = ell(hx, hy, hr, hr * 0.92);
+    const snout = tapered([[hx + hr * 0.3, hy + hr * 0.3], [hx + hr * 0.9, hy + hr * 0.38], [hx + hr * 1.3, hy + hr * 0.42]], [hr * 0.9, hr * 0.66, hr * 0.42]);
+    merged(S, [{ p: head, draw: () => bodyPart(S, head, hy - hr, hy + hr, [hx - 4, hy - 5, 4], [], undefined, undefined, false) }, { p: snout, f: skin(S, hy - hr * 0.2, hy + hr) }]);
+    shape(S, ell(hx + hr * 1.22, hy + hr * 0.3, 1.8, 1.4), OUT, false);
+    line(S, [[hx + hr * 0.75, hy + hr * 0.66], [hx + hr * 1.2, hy + hr * 0.6]], S.lw * 0.7);
+    eyes(S, hx + 2, hy - hr * 0.08, 0.75, 'determined', false);
     if (helm === 'crown') {
       crownShape(S, hx, hy - hr * 0.72, hr * (0.75 + s * 0.05), hr * (0.55 + s * 0.08), M);
       if (s === 4) { flame(S, hx - 4, hy - hr * 1.3, 14, 5, -6); flame(S, hx + 4, hy - hr * 1.3, 11, 4, -3); }
@@ -1723,9 +1744,9 @@ const SPECIES = {
     }
     const sx0 = bw + 8, ss = V.shieldShape || 'tower';
     if (s <= 2) {
-      const r = s === 1 ? 11 : 14;
-      shape(S, ell(sx0, -Hh * 0.45, r, r), lin(c, -Hh * 0.45 - r, -Hh * 0.45 + r, M)); shape(S, ell(sx0, -Hh * 0.45, r * 0.68, r * 0.68), lin(c, -Hh * 0.6, -Hh * 0.3, M), true);
-      if (V.emblem) emblem(S, V.emblem, sx0, -Hh * 0.45, r * 0.5); else flame(S, sx0, -Hh * 0.45 + r * 0.45, r * 0.9, r * 0.3, 0);
+      const r = s === 1 ? 11 : 14, sy = -Hh * 0.34;
+      shape(S, ell(sx0 + 2, sy, r, r), lin(c, sy - r, sy + r, M)); shape(S, ell(sx0 + 2, sy, r * 0.68, r * 0.68), lin(c, sy - r * 0.7, sy + r * 0.7, M), true);
+      if (V.emblem) emblem(S, V.emblem, sx0 + 2, sy, r * 0.5); else flame(S, sx0 + 2, sy + r * 0.45, r * 0.9, r * 0.3, 0);
     } else {
       const sh = s === 3 ? 34 : 46, sw = s === 3 ? 13 : 16, top = -Hh * 0.45 - sh * 0.55;
       const face = lin(c, top, top + sh, s === 4 ? (V.metal4 || [WHITE, GOLD, GOLD_D]) : M);
@@ -1789,10 +1810,11 @@ const SPECIES = {
     if (horn === 'crest') featherFan(S, hx - hr * 0.3, hy - hr * 0.7, 10 + s * 3, -Math.PI * 0.62, 3 + Math.min(s, 2), 0.8, V.crestCols || V.plume);
     else if (s >= 2) { flame(S, hx - hr * 0.8, hy + 2, 14 + s * 3, 6, -8); flame(S, hx - hr * 0.3, hy - hr * 0.5, 12 + s * 3, 5, -6); }
     if (horn === 'twin' && s >= 2) for (const k of [-1, 1]) shape(S, tapered([[hx - 3 + k * 3, hy - hr * 0.6], [hx - 8 + k * 2, hy - hr - 6 - s * 2], [hx - 16 + k, hy - hr - 9 - s * 3]], [6, 4, 2]), IVORY);
-    bodyPart(S, ell(hx, hy, hr, hr * 0.92), hy - hr, hy + hr, [hx - 4, hy - 5, 4]);
-    shape(S, tapered([[hx + hr * 0.4, hy + 2], [hx + hr * 1.45, hy + 4]], [hr * 1.05, hr * 0.7]), skin(S, hy - 6, hy + 10));
-    shape(S, ell(hx + hr * 1.35, hy + 1, 1.8, 1.4), OUT, false);
-    line(S, [[hx + hr * 0.6, hy + 7], [hx + hr * 1.3, hy + 6]], S.lw * 0.7);
+    const head = ell(hx, hy, hr, hr * 0.92);
+    const snout = tapered([[hx + hr * 0.25, hy + hr * 0.28], [hx + hr * 0.95, hy + hr * 0.34], [hx + hr * 1.45, hy + hr * 0.38]], [hr * 1.0, hr * 0.78, hr * 0.5]);
+    merged(S, [{ p: head, draw: () => bodyPart(S, head, hy - hr, hy + hr, [hx - 4, hy - 5, 4], [], undefined, undefined, false) }, { p: snout, f: skin(S, hy - hr * 0.2, hy + hr) }]);
+    shape(S, ell(hx + hr * 1.35, hy + hr * 0.2, 1.8, 1.4), OUT, false);
+    line(S, [[hx + hr * 0.7, hy + hr * 0.62], [hx + hr * 1.35, hy + hr * 0.56]], S.lw * 0.7);
     if (horn === 'curl') curlHorn(S, hx - hr * 0.85, hy - hr * 0.4, 5 + s * 2, -1, s === 4 ? [WHITE, GOLD, GOLD_D] : null);
     if (horn === 'unicorn') narwhalHorn(S, hx + hr * 0.45, hy - hr * 0.7, 8 + s * 5, 0.55);
     if (horn === 'spikes' && s >= 1) for (let i = 0; i < 3; i++) spike(S, hx - hr * 0.6 + i * hr * 0.45, hy - hr * 0.8 + Math.abs(i - 1) * 1.5, 0.3 + s * 0.07, -0.7 + i * 0.4, [IVORY, '#d9c49a', '#a08a60']);
@@ -1892,15 +1914,20 @@ const SPECIES = {
     const bw = [0, 23, 29, 35, 41][s], ch = [0, 18, 26, 34, 42][s], by = -11 - s;
     for (const x of [-bw * 0.7, bw * 0.35]) shape(S, rr(x - 6, by - 2, 12, 2 - by, 5), T.dark);
     const hx = bw + 7, hy = by - 6, hr = 10 + s;
-    shape(S, tapered([[bw * 0.6, by - 2], [hx - 3, hy]], [12, 10]), T.body);
-    bodyPart(S, ell(hx, hy, hr, hr * 0.9), hy - hr, hy + hr, [hx - 4, hy - 4, 4]);
-    if (s === 4) for (const k of [-1, 1]) shape(S, tapered([[hx - 2 + k * 3, hy - hr * 0.7], [hx - 6 + k * 2, hy - hr - 6], [hx - 12, hy - hr - 9 + k * 2]], [5, 3.5, 2]), IVORY);
+    const neckP = tapered([[bw * 0.6, by - 2], [hx - 3, hy]], [12, 10]), headP = ell(hx, hy, hr, hr * 0.9);
+    merged(S, [{ p: neckP, f: T.body }, { p: headP, draw: () => bodyPart(S, headP, hy - hr, hy + hr, [hx - 4, hy - 4, 4], [], undefined, undefined, false) }]);
     eyes(S, hx + 2, hy - 1, 0.66, 'determined', false);
     line(S, [[hx + hr * 0.5, hy + hr * 0.45], [hx + hr * 0.9, hy + hr * 0.35]], S.lw * 0.7);
     // Craters: [x, height] of each peak.
     const peaks = V.twin ? [[-bw * 0.42, ch * 0.82], [bw * 0.36, ch]] : [[0, ch]];
-    const smoke = s === 4 ? hexA(V.smoke4 || '#ffd08a', 0.9) : (V.smoke || 'rgba(190,180,200,0.85)');
-    if (s >= 2) for (const [px, ph] of peaks) for (const [x, y, r] of [[-4, by - ph - 12, 6], [4, by - ph - 18, 7 + s], [-2, by - ph - 28 - s * 2, 8 + s]]) shape(S, ell(px + x * (V.twin ? 0.7 : 1), y, r * (V.twin ? 0.75 : 1), r * 0.85 * (V.twin ? 0.75 : 1)), smoke);
+    const smoke = s === 4 ? hexA(V.smoke4 || '#ffd08a', 0.5) : (V.smoke || 'rgba(200,190,215,0.5)');
+    if (s >= 2) for (const [px, ph] of peaks) {
+      c.fillStyle = smoke;
+      for (const [x, y, r] of [[-4, by - ph - 10, 6], [4, by - ph - 17, 7 + s], [-2, by - ph - 27 - s * 2, 8 + s]]) {
+        const k = V.twin ? 0.75 : 1, X = px + x * (V.twin ? 0.7 : 1);
+        c.beginPath(); c.arc(X, y, r * k, 0, TAU); c.arc(X + r * 0.6 * k, y + r * 0.25 * k, r * 0.65 * k, 0, TAU); c.fill();
+      }
+    }
     const cone = V.twin
       ? (c2 => { const [l, r] = peaks; c2.moveTo(-bw, by); c2.quadraticCurveTo(-bw * 0.85, by - l[1] * 0.6, l[0] - bw * 0.15, by - l[1]); c2.lineTo(l[0] + bw * 0.13, by - l[1]); c2.quadraticCurveTo(-bw * 0.02, by - ch * 0.42, r[0] - bw * 0.15, by - r[1]); c2.lineTo(r[0] + bw * 0.15, by - r[1]); c2.quadraticCurveTo(bw * 0.72, by - ch * 0.6, bw, by); c2.closePath(); })
       : (c2 => { c2.moveTo(-bw, by); c2.quadraticCurveTo(-bw * 0.6, by - ch * 0.6, -bw * 0.32, by - ch); c2.lineTo(bw * 0.32, by - ch); c2.quadraticCurveTo(bw * 0.6, by - ch * 0.6, bw, by); c2.closePath(); });
@@ -2195,13 +2222,13 @@ function drawRaw(c, m, x, y, size, o, part = 'all') {
 // opts: { dir: 1 | -1, flash: 0..1 (white hit flash), silhouette: bool, aura: bool (default: stage 4) }
 export function drawMonster(ctx, mon, x, y, size, opts = {}) {
   const sil = !!opts.silhouette, flash = Math.min(1, opts.flash || 0);
-  if (!sil && !(flash > 0)) { drawRaw(ctx, mon, x, y, size, opts); return; }
-  // Flash and silhouette need compositing on the monster alone, so they go through a cached
-  // bitmap at about the current pixel scale.
+  // Always through a cached bitmap at about the current pixel scale: the monster is drawn on
+  // a clear canvas (the cheeks paint only onto the monster), and it is fast.
   const t = ctx.getTransform(), sc = Math.max(1, Math.round(Math.hypot(t.a, t.b) * 4) / 4);
   const dir = opts.dir < 0 ? -1 : 1;
   if (sil) { blit(ctx, spriteCanvas(mon, size, dir, sc, { silhouette: true }), x, y); return; }
-  drawRaw(ctx, mon, x, y, size, opts);
+  blit(ctx, spriteCanvas(mon, size, dir, sc, { aura: opts.aura }), x, y);
+  if (!(flash > 0)) return;
   // A smooth fade: the all-white layer drawn with globalAlpha, so only one extra bitmap.
   const ga = ctx.globalAlpha;
   ctx.globalAlpha = ga * flash;
