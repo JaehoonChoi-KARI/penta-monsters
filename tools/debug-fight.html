@@ -1,0 +1,43 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>한 판 들여다보기</title><style>body { font: 13px monospace; margin: 10px; }</style></head>
+<body>
+<p>한 판을 자세히 봅니다. <code>stage=143</code> 또는 <code>dungeon=fire:12</code>, <code>lv=30</code>(내 몬스터 모두 이 레벨, 100마리 다 가진 상태) <code>random=1</code>(아무렇게나 배치)</p>
+<pre id="test-out">...</pre>
+<script type="module">
+import { createBattle, stepBattle, rng } from '../js/sim.js';
+import { stageTeam, dungeonTeam } from '../js/stages.js';
+import { smartForm, randomForm } from '../js/bot.js';
+import { newSave, teamOf } from '../js/game.js';
+import { MONSTER_COUNT, monType, monRole, deployLimit, DUNGEON_TEAM, DUNGEON_TIME, SIM_DT } from '../js/data.js';
+
+const q = new URLSearchParams(location.search);
+const lv = +(q.get('lv') || 30);
+const save = newSave();
+for (let id = 0; id < MONSTER_COUNT; id++) save.owned[id] = { lv };
+let team, limit, type = null, timeLimit = 0;
+if (q.get('dungeon')) { const [t, f] = q.get('dungeon').split(':'); team = dungeonTeam(t, +f); limit = DUNGEON_TEAM; type = t; timeLimit = DUNGEON_TIME; }
+else { const s = +(q.get('stage') || 143); team = stageTeam(s); limit = deployLimit(s); }
+const form = q.get('random') ? randomForm(save, limit, rng(5), type) : smartForm(save, team.units, limit, type);
+const b = createBattle({ mine: teamOf(save, form), foes: team.units, seed: 1, timeLimit });
+const dealt = [0, 0], kos = [];
+while (!b.over) {
+  stepBattle(b, SIM_DT);
+  for (const e of b.events) {
+    if (e.k === 'hit' && e.src) dealt[e.src.side] += e.dmg;
+    if (e.k === 'ko') kos.push(`${b.t.toFixed(1)}s ${e.u.side ? '적' : '나'} ${monType(e.u.id)}/${monRole(e.u.id)}`);
+  }
+  b.events.length = 0;
+}
+const desc = u => `${monType(u.id)}/${monRole(u.id)} Lv${u.lv}${u.boss ? ' 대장' : ''} c${u.c} r${u.r}`;
+const lines = [
+  `결과: ${b.win ? '이김' : '짐'} (${b.why}), ${b.t.toFixed(1)}초`,
+  `준 피해: 나 ${Math.round(dealt[0])}, 적 ${Math.round(dealt[1])}`,
+  `내 편 (${form.length}): ` + teamOf(save, form).map(desc).join(', '),
+  `적 (${team.units.length}): ` + team.units.map(desc).join(', '),
+  '쓰러진 순서:', ...kos,
+];
+document.getElementById('test-out').textContent = lines.join('\n');
+</script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>icon</title>
+<style>html,body{margin:0;background:#1a1240;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script type="module">
+// App icon renderer: screenshot this page at 512x512 / 192x192 / 180x180 (see README).
+// The five type badges in the kid's circle, with a grown-up monster in the middle.
+import { drawTypeIcon, drawMonster } from '../js/sprites.js';
+
+const c = document.getElementById('c');
+const n = Math.min(innerWidth, innerHeight);
+const dpr = window.devicePixelRatio || 1;
+c.width = c.height = n * dpr;
+const ctx = c.getContext('2d');
+ctx.scale(dpr, dpr);
+const g = ctx.createRadialGradient(n / 2, n * 0.45, n * 0.05, n / 2, n / 2, n * 0.75);
+g.addColorStop(0, '#4b2f86');
+g.addColorStop(0.6, '#26145a');
+g.addColorStop(1, '#120a32');
+ctx.fillStyle = g;
+ctx.fillRect(0, 0, n, n);
+// a glowing ring
+ctx.strokeStyle = 'rgba(120,230,255,0.55)';
+ctx.lineWidth = n * 0.018;
+ctx.beginPath(); ctx.arc(n / 2, n / 2, n * 0.36, 0, Math.PI * 2); ctx.stroke();
+['grass', 'rock', 'elec', 'water', 'fire'].forEach((t, i) => {
+  const a = -Math.PI / 2 + i * Math.PI * 2 / 5;
+  drawTypeIcon(ctx, t, n / 2 + Math.cos(a) * n * 0.36, n / 2 + Math.sin(a) * n * 0.36, n * 0.1);
+});
+drawMonster(ctx, { type: 'fire', role: 'attack', sib: 0, stage: 4 }, n * 0.52, n * 0.78, n * 0.5, { dir: 1 });
+document.title = 'ready';
+</script>
+</body>
+</html>

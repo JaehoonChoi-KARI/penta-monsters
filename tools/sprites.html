@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>sprites</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}#cards{position:absolute;left:0;bottom:0;display:flex;gap:6px;padding:6px}</style></head>
+<body><canvas id="c"></canvas><div id="cards"></div>
+<script type="module">
+// Monster viewer for screenshots (tools/sprites.html):
+//   ?type=grass&stage=4          4 roles (rows) x 5 siblings (columns) of one type at one stage
+//   ?role=guard&type=grass       5 siblings (rows) x 5 stages (columns): the evolution of a family
+//   ?sheet=1&stage=3&sib=0       the 20 species of one sibling (compare sib 0 with sample2.html)
+//   ?detail=grass,guard&stages=1,4   one family's 5 siblings drawn large at two stages
+//   ?all=1&stage=4&size=66       all 100 at about battle size
+//   ?api=1                       API checks: clipped sprites, monsterTop, roster, icons, cards, flash, silhouette
+//   &vector=1                    draw with drawMonster instead of the cached spriteCanvas bitmaps
+const W = 1180, H = 820;
+const cv = document.getElementById('c');
+cv.width = W; cv.height = H;
+const ctx = cv.getContext('2d');
+window.onerror = (m, s, l, col, err) => {
+  ctx.fillStyle = 'red'; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'left';
+  ctx.fillText(`${m} @${(s || '').split('/').pop()}:${l}`, 12, H - 40);
+  if (err?.stack) ctx.fillText(err.stack.split('\n').slice(1, 3).join(' | ').slice(0, 150), 12, H - 16);
+  document.title = 'ready';
+};
+window.addEventListener('unhandledrejection', e => window.onerror(String(e.reason), '', 0, 0, e.reason));
+
+const { TYPE_KEYS, ROLE_KEYS, TYPES, drawMonster, spriteCanvas, monsterTop, drawTypeIcon, monsterCanvasEl } = await import('../js/sprites.js');
+const { ROSTER } = await import('../js/monsters.js');
+
+const q = new URLSearchParams(location.search);
+const FONT = "'Malgun Gothic','Apple SD Gothic Neo',sans-serif";
+const ROLE_NAME = { guard: '🛡 가드', attack: '⚔ 어택', shooter: '🎯 슈터', cannon: '💥 캐논' };
+const LV = [1, 5, 10, 15, 20];
+const entry = (type, role, sib) => ROSTER[TYPE_KEYS.indexOf(type) * 20 + ROLE_KEYS.indexOf(role) * 5 + sib];
+
+function lin(y0, y1, cols) { const g = ctx.createLinearGradient(0, y0, 0, y1); cols.forEach((c, i) => g.addColorStop(i / (cols.length - 1), c)); return g; }
+const hexA = (h, a) => `rgba(${parseInt(h.slice(1, 3), 16)},${parseInt(h.slice(3, 5), 16)},${parseInt(h.slice(5, 7), 16)},${a})`;
+function rand(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+function background() {
+  ctx.fillStyle = lin(0, H, ['#130c34', '#2a1a5c', '#1a1240']); ctx.fillRect(0, 0, W, H);
+  const R = rand(7);
+  for (let i = 0; i < 120; i++) { ctx.fillStyle = `rgba(255,255,255,${0.3 + R() * 0.6})`; ctx.beginPath(); ctx.arc(R() * W, R() * H, R() < 0.15 ? 1.8 : 1, 0, 7); ctx.fill(); }
+}
+function label(text, x, y, size, color = '#fff', align = 'center') {
+  ctx.font = `bold ${size}px ${FONT}`; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.lineWidth = Math.max(3, size * 0.18); ctx.strokeStyle = 'rgba(12,6,34,0.9)'; ctx.lineJoin = 'round'; ctx.strokeText(text, x, y);
+  ctx.fillStyle = color; ctx.fillText(text, x, y);
+}
+function panel(x, y, w, h) {
+  ctx.fillStyle = 'rgba(255,255,255,0.055)'; ctx.beginPath(); ctx.roundRect(x, y, w, h, 14); ctx.fill();
+  ctx.strokeStyle = 'rgba(170,150,255,0.25)'; ctx.lineWidth = 2; ctx.stroke();
+}
+function floorSpot(x, y, r, type) {
+  const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+  g.addColorStop(0, hexA(TYPES[type].body, 0.45)); g.addColorStop(1, hexA(TYPES[type].body, 0));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.3, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(x, y, r * 0.55, r * 0.15, 0, 0, 7); ctx.fill();
+}
+// Uses the cached bitmap (the battle path) so the viewer also exercises spriteCanvas.
+function monster(m, x, y, size, opts = {}) {
+  if (q.has('vector')) { drawMonster(ctx, m, x, y, size, opts); return; }
+  const sp = spriteCanvas(m, size, opts.dir || 1, 1, opts);
+  ctx.drawImage(sp.canvas, x - sp.ax, y - sp.ay);
+  if (sp.clipped) label('CLIPPED', x, y - 10, 14, '#ff4040');
+}
+
+function typeGrid() {
+  const type = q.get('type'), stage = +(q.get('stage') ?? 4);
+  background();
+  drawTypeIcon(ctx, type, 36, 32, 17);
+  label(`${TYPES[type].name} 타입 — 형제 5마리 (Lv${LV[stage]} 모습)`, 62, 32, 26, '#fff', 'left');
+  label('줄: 역할 · 칸: 형제', W - 24, 34, 17, '#cfc4ff', 'right');
+  const gx = 110, gy = 60, cw = (W - gx - 14) / 5, ch = (H - gy - 8) / 4;
+  for (let r = 0; r < 4; r++) {
+    const y = gy + r * ch, role = ROLE_KEYS[r];
+    label(ROLE_NAME[role], 14, y + ch / 2, 18, '#fff', 'left');
+    for (let s = 0; s < 5; s++) {
+      const x = gx + cw * s, m = { type, role, sib: s, stage }, e = entry(type, role, s);
+      panel(x + 4, y + 3, cw - 8, ch - 6);
+      floorSpot(x + cw / 2, y + ch - 44, 46, type);
+      monster(m, x + cw / 2 - 4, y + ch - 44, stage === 4 ? 104 : 122);
+      label(e.name, x + cw / 2, y + ch - 24, 17, '#fff');
+      label(e.look, x + cw / 2, y + ch - 8, 12, '#cfc4ff');
+    }
+  }
+}
+
+function evoGrid() {
+  const type = q.get('type'), role = q.get('role');
+  background();
+  drawTypeIcon(ctx, type, 36, 30, 16);
+  label(`${TYPES[type].name} · ${ROLE_NAME[role]} 형제의 진화 (Lv1 → Lv5 → Lv10 → Lv15 → Lv20)`, 62, 30, 24, '#fff', 'left');
+  const gx = 120, gy = 56, cw = (W - gx - 14) / 5, ch = (H - gy - 6) / 5;
+  for (let s = 0; s < 5; s++) {
+    const y = gy + s * ch, e = entry(type, role, s);
+    label(e.name, 62, y + ch / 2 - 10, 19, '#fff');
+    label(e.look, 62, y + ch / 2 + 14, 12, '#cfc4ff');
+    panel(gx, y + 3, W - gx - 14, ch - 6);
+    for (let st = 0; st < 5; st++) {
+      const x = gx + cw * st + cw / 2;
+      floorSpot(x, y + ch - 16, 40 + st * 6, type);
+      monster({ type, role, sib: s, stage: st }, x - 6, y + ch - 16, 102);
+      if (st < 4) label('▶', gx + cw * (st + 1), y + ch / 2 + 6, 16, hexA('#ffb36b', 0.8));
+    }
+  }
+}
+
+function sheet() {
+  const stage = +(q.get('stage') ?? 3), sib = +(q.get('sib') ?? 0);
+  background();
+  label(`형제 ${sib} — 20가지 (Lv${LV[stage]} 모습)`, 30, 34, 28, '#fff', 'left');
+  const gx = 120, gy = 70, cw = (W - gx - 20) / 5, ch = (H - gy - 34) / 4;
+  for (let t = 0; t < 5; t++) label(TYPES[TYPE_KEYS[t]].name, gx + cw * t + cw / 2, gy + 8, 19, '#fff');
+  for (let r = 0; r < 4; r++) {
+    const y = gy + 24 + r * ch;
+    label(ROLE_NAME[ROLE_KEYS[r]], 20, y + ch / 2, 19, '#fff', 'left');
+    for (let t = 0; t < 5; t++) {
+      const x = gx + cw * t;
+      panel(x + 4, y + 3, cw - 8, ch - 6);
+      floorSpot(x + cw / 2, y + ch - 16, 46, TYPE_KEYS[t]);
+      monster({ type: TYPE_KEYS[t], role: ROLE_KEYS[r], sib, stage }, x + cw / 2 - 6, y + ch - 18, 132);
+    }
+  }
+}
+
+// Close-up: the 5 siblings of one family at two stages, drawn large.
+function detail() {
+  const [type, role] = q.get('detail').split(','), stages = (q.get('stages') || '1,4').split(',').map(Number);
+  background();
+  label(`${TYPES[type].name} · ${ROLE_NAME[role]} 크게 보기 (Lv${stages.map(s => LV[s]).join(', Lv')})`, 24, 26, 22, '#fff', 'left');
+  const cw = W / 5, ch = (H - 50) / stages.length;
+  stages.forEach((st, r) => {
+    for (let s = 0; s < 5; s++) {
+      const x = cw * s + cw / 2, y = 50 + ch * (r + 1) - 34;
+      monster({ type, role, sib: s, stage: st }, x - 10, y, 205);
+      label(entry(type, role, s).name, x, y + 20, 16, '#fff');
+    }
+  });
+}
+
+// All 100 at about battle size: each type takes two rows (guard + attack, shooter + cannon).
+function all100() {
+  const stage = +(q.get('stage') ?? 4), size = +(q.get('size') || 66);
+  background();
+  label(`100마리 한눈에 (Lv${LV[stage]}, 크기 ${size})`, 20, 20, 20, '#fff', 'left');
+  const cw = W / 10, ch = (H - 36) / 10;
+  ROSTER.forEach((e, i) => {
+    const t = Math.floor(i / 20), k = i % 20, row = t * 2 + Math.floor(k / 10), col = k % 10;
+    const x = col * cw + cw / 2, y = 36 + row * ch + ch - 16;
+    if (col % 5 === 0) { ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fillRect(col * cw + 2, 36 + row * ch + 1, cw * 5 - 4, ch - 2); }
+    monster({ ...e, stage }, x - 4, y, size);
+    label(e.name, x, y + 9, 11, '#fff');
+  });
+}
+
+function api() {
+  background();
+  const clipped = [], tops = [];
+  let t0 = performance.now();
+  for (const type of TYPE_KEYS) for (const role of ROLE_KEYS) for (let sib = 0; sib < 5; sib++) for (let stage = 0; stage < 5; stage++) {
+    const m = { type, role, sib, stage };
+    if (spriteCanvas(m, 100, 1, 2).clipped) clipped.push(`${type}/${role}/${sib}/${stage}`);
+    tops.push(monsterTop(m));
+  }
+  const ms = performance.now() - t0;
+  label(`500 sprites @2x: ${ms.toFixed(0)} ms · clipped: ${clipped.length ? clipped.join(', ') : 'none'}`, 20, 26, 16, clipped.length ? '#ff8080' : '#9dff9a', 'left');
+  const names = new Set(ROSTER.map(e => e.name)), idsOk = ROSTER.every((e, i) => e.id === i && e.id === TYPE_KEYS.indexOf(e.type) * 20 + ROLE_KEYS.indexOf(e.role) * 5 + e.sib);
+  const longest = ROSTER.reduce((a, e) => Math.max(a, [...e.name].length), 0);
+  label(`monsterTop: min ${Math.min(...tops)} max ${Math.max(...tops)} · roster ${ROSTER.length} · unique names ${names.size} · ids ${idsOk ? 'ok' : 'BAD'} · longest name ${longest}`, 20, 50, 16, names.size === 100 && idsOk ? '#fff' : '#ff8080', 'left');
+  TYPE_KEYS.forEach((t, i) => { drawTypeIcon(ctx, t, 40 + i * 64, 100, 27); drawTypeIcon(ctx, t, 380 + i * 30, 100, 12); drawTypeIcon(ctx, t, 560 + i * 110, 100, 50); });
+  // HP bar placement check, flash, silhouette, facing left.
+  const demo = [['grass', 'guard', 0, 4], ['elec', 'cannon', 0, 4], ['water', 'attack', 2, 2], ['fire', 'shooter', 1, 3], ['rock', 'cannon', 3, 4]];
+  demo.forEach(([type, role, sib, stage], i) => {
+    const m = { type, role, sib, stage }, x = 110 + i * 200, y = 330;
+    drawMonster(ctx, m, x, y, 100, { dir: i % 2 ? -1 : 1 });
+    const hy = y - monsterTop(m) * 100 - 12;
+    ctx.fillStyle = '#2fc85a'; ctx.fillRect(x - 27, hy, 54, 8);
+    drawMonster(ctx, m, x, y + 170, 100, { flash: 0.6 });
+    drawMonster(ctx, m, x + 95, y + 170, 70, { silhouette: true });
+  });
+  const cards = document.getElementById('cards');
+  for (const [type, role, sib, stage] of [...demo, ['grass', 'cannon', 2, 0], ['water', 'shooter', 4, 1]]) {
+    const el = monsterCanvasEl({ type, role, sib, stage }, 96, 96);
+    el.style.background = 'rgba(255,255,255,0.08)'; el.style.borderRadius = '10px';
+    cards.appendChild(el);
+  }
+}
+
+await document.fonts?.ready;
+if (q.has('api')) api();
+else if (q.has('detail')) detail();
+else if (q.has('all')) all100();
+else if (q.has('sheet')) sheet();
+else if (q.has('role')) evoGrid();
+else typeGrid();
+document.title = 'ready';
+</script>
+</body></html>

@@ -1,0 +1,79 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>밸런스 측정</title>
+<style>body { font: 13px monospace; margin: 10px; }</style>
+</head>
+<body>
+<p>봇이 "보통 아이"처럼 처음부터 플레이하며 스테이지마다 걸린 시간(분)을 잽니다.
+쿼리: <code>until=150</code>(어느 스테이지까지) <code>every=10</code>(몇 스테이지마다 줄을 찍을지)
+<code>measure=1</code>(첫 도전마다 상성 배치와 아무렇게나 배치의 승률을 따로 잼)
+<code>calib=4</code>(목표 시간에 맞게 이긴 돈을 몇 번 고쳐 볼지: 결과의 <code>REWARD_ANCHORS</code>를 <code>js/data.js</code>에 붙입니다)
+<code>fight=stage:12</code>(한 판만 자세히)</p>
+<pre id="test-out">측정 중...</pre>
+<script type="module">
+import { runCampaign } from '../js/bot.js';
+import { STAGE_COUNT, targetMinutes, stageReward, setRewardOverride, REWARD_FIRST, REWARD_GROWTH, enemyLevel, deployLimit, fmt } from '../js/data.js';
+
+const q = new URLSearchParams(location.search);
+const until = +(q.get('until') || STAGE_COUNT);
+const every = +(q.get('every') || 10);
+const measure = q.get('measure') === '1';
+const calib = +(q.get('calib') || 0);
+const out = document.getElementById('test-out');
+const t0 = performance.now();
+
+function table(r) {
+  const lines = [];
+  lines.push(`도달 스테이지 ${r.reached} / ${until}, 걸린 시간 ${r.minutes.toFixed(0)}분 (목표 ${targetMinutes(until).toFixed(0)}분), 싸움 ${r.fights}번(그중 돈 벌기 ${r.grinds}번), 첫 도전 승률 ${(r.firstTryWin * 100).toFixed(0)}%`);
+  if (r.diff.smart != null) lines.push(`첫 도전 상태에서: 상성 배치 승률 ${(r.diff.smart * 100).toFixed(0)}%, 아무렇게나 배치 승률 ${(r.diff.random * 100).toFixed(0)}%`);
+  lines.push(`던전: ${Object.entries(r.save.dungeons).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  const walls = r.rows.map((row, i) => ({ s: row.stage, f: row.fights - (i ? r.rows[i - 1].fights : 0), m: row.min - (i ? r.rows[i - 1].min : 0) }))
+    .sort((a, b) => b.m - a.m).slice(0, 12);
+  lines.push('오래 걸린 스테이지(분, 싸움): ' + walls.map(w => `${w.s}(${w.m.toFixed(0)}분 ${w.f}판)`).join(' '));
+  lines.push('스테이지 | 분(실제) | 분(목표) | 싸움 | 몬스터 | 적 레벨 | 출전 | 이긴 돈 | 평균 레벨(상위)');
+  for (const row of r.rows) {
+    if (row.stage % every && row.stage !== 1 && row.stage !== r.reached) continue;
+    lines.push(`${String(row.stage).padStart(4)} | ${row.min.toFixed(1).padStart(6)} | ${targetMinutes(row.stage).toFixed(1).padStart(6)} | ${String(row.fights).padStart(4)} | ${String(row.owned).padStart(3)} | ${String(enemyLevel(row.stage)).padStart(3)} | ${String(deployLimit(row.stage)).padStart(3)} | ${fmt(stageReward(row.stage)).padStart(6)} | ${row.top?.toFixed(1) ?? ''}`);
+  }
+  return lines.join('\n');
+}
+
+setTimeout(() => {
+  let report = '';
+  // one campaign is jumpy (a lucky win can skip a wall), so each measure averages a few,
+  // with different fight seeds
+  const seeds = +(q.get('seeds') || 3);
+  const avgRun = (opts) => {
+    const runs = Array.from({ length: seeds }, (_, k) => runCampaign({ ...opts, seed: k }));
+    const minAt = s => runs.reduce((a, r) => { const row = r.rows.find(x => x.stage >= s); return a + (row ? row.min : r.minutes * 1.5); }, 0) / runs.length;
+    return { runs, minAt, minutes: runs.reduce((a, r) => a + r.minutes, 0) / runs.length };
+  };
+  if (calib) {
+    // reward = first × growth^(stage-1). Pass by pass: the first number steers the first half
+    // (target at the middle stage), the growth steers the second half.
+    let first = REWARD_FIRST, growth = REWARD_GROWTH;
+    const mid = Math.round(until / 2);
+    for (let pass = 0; pass < calib; pass++) {
+      setRewardOverride(s => Math.round(first * growth ** (s - 1)));
+      const m = avgRun({ untilStage: until, maxMinutes: targetMinutes(until) * 3 });
+      const a = m.minAt(mid) / targetMinutes(mid);
+      const b = (Math.max(m.minAt(until), m.minutes) - m.minAt(mid)) / (targetMinutes(until) - targetMinutes(mid));
+      report += `pass ${pass + 1}: first ${first.toFixed(1)}, growth ${growth.toFixed(4)} → 평균 ${m.minutes.toFixed(0)}분 (각 ${m.runs.map(r => r.minutes.toFixed(0)).join(', ')}; 중간 ${m.minAt(mid).toFixed(0)}분)\n`;
+      first *= Math.max(0.5, Math.min(2, a ** 0.7));
+      growth *= Math.max(0.985, Math.min(1.015, (b / a) ** (0.7 / (until - mid))));
+    }
+    setRewardOverride(s => Math.round(first * growth ** (s - 1)));
+    report += `\nexport const REWARD_FIRST = ${first.toFixed(1)};\nexport const REWARD_GROWTH = ${growth.toFixed(4)};\n\n`;
+  }
+  const m = avgRun({ untilStage: until, maxMinutes: targetMinutes(until) * 3, measure });
+  report += `${seeds}번 평균 ${m.minutes.toFixed(0)}분 (각 ${m.runs.map(r => r.minutes.toFixed(0)).join(', ')})\n`;
+  report += `평균 도달 시간: ` + [10, 30, 60, 90, 120, 150].filter(s => s <= until).map(s => `${s}→${m.minAt(s).toFixed(0)}분(목표 ${targetMinutes(s).toFixed(0)})`).join(' ') + '\n\n';
+  report += '[첫 번째 판 자세히]\n' + table(m.runs[0]);
+  out.textContent = report + `\n\n(${((performance.now() - t0) / 1000).toFixed(1)}초)`;
+  document.title = 'done';
+}, 10);
+</script>
+</body>
+</html>

@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>펜타 몬스터즈 소리 테스트</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #1b1035; color: #eee; margin: 16px; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  h2 { font-size: 15px; margin: 14px 0 6px; color: #7ff; }
+  p { margin: 4px 0; color: #ccc; }
+  button { margin: 3px; padding: 10px 14px; font-size: 15px; border-radius: 10px; border: 2px solid #111; background: #3a2a6a; color: #fff; }
+  button.music { background: #1f5a6a; }
+  button.jingle { background: #6a2a5a; }
+  button.stop { background: #444; }
+  pre { background: #0d0820; padding: 8px; white-space: pre-wrap; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>펜타 몬스터즈 소리 테스트</h1>
+<p>버튼을 누르면 소리가 나요. 페이지가 열리면 자동 검사도 한 번 돌아요(헤드리스 자동 테스트용).</p>
+<div id="panel"></div>
+<pre id="test-out">running…</pre>
+<script type="module">
+// Runs every sound through the real code and reports exceptions as JSON in #test-out
+// (headless Edge cannot play sound, so this proves only that the code runs). The buttons
+// above are for a person to listen to each sound.
+import * as A from '../js/audio.js';
+import * as M from '../js/music.js';
+
+const SFX = ['tap', 'place', 'pickup', 'cancel', 'start', 'hit', 'crit', 'heal', 'shield', 'boom', 'zap',
+  'splash', 'burn', 'stun', 'ko', 'coin', 'levelUp', 'evolve', 'recruit', 'error', 'tick'];
+const TYPES = ['grass', 'rock', 'elec', 'water', 'fire'];
+const errors = [];
+const out = document.getElementById('test-out');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const msg = e => (e && e.message ? e.message : String(e));
+function attempt(label, fn) {
+  try { return fn(); } catch (e) { errors.push(`${label}: ${msg(e)}`); return undefined; }
+}
+addEventListener('error', e => errors.push(`window: ${e.message}`));
+addEventListener('unhandledrejection', e => errors.push(`promise: ${msg(e.reason)}`));
+
+// ---- listening panel ----
+const panel = document.getElementById('panel');
+function group(title) {
+  const h = document.createElement('h2');
+  h.textContent = title;
+  panel.append(h);
+  const d = document.createElement('div');
+  panel.append(d);
+  return d;
+}
+function button(box, label, cls, fn) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  if (cls) b.className = cls;
+  b.addEventListener('pointerdown', () => { A.unlockAudio(); attempt(label, fn); });
+  box.append(b);
+}
+const gm = group('음악');
+for (const n of M.MUSIC_TRACKS) button(gm, n, 'music', () => M.playMusic(n));
+button(gm, '■ stop', 'stop', () => M.stopMusic());
+const gj = group('짧은 곡');
+for (const n of M.JINGLE_NAMES) button(gj, n, 'jingle', () => M.playJingle(n));
+const gs = group('효과음');
+for (const n of SFX) {
+  if (n === 'hit') for (const t of TYPES) button(gs, `hit(${t})`, '', () => A.sfx.hit(t));
+  else button(gs, n, '', () => A.sfx[n]());
+}
+const gb = group('전투 소리 폭주 (1초 동안 0.02초마다 hit)');
+button(gb, 'hit storm', '', () => {
+  let i = 0;
+  const id = setInterval(() => {
+    A.sfx.hit(TYPES[i % 5]);
+    if (i % 7 === 0) A.sfx.crit();
+    if (i % 11 === 0) A.sfx.ko();
+    if (++i >= 50) clearInterval(id);
+  }, 20);
+});
+
+// ---- automated check ----
+async function autotest() {
+  const report = { ok: false, errors, state: null, tracks: {}, jingles: {}, sfx: 0, info: null };
+
+  const API_A = { unlockAudio: 'function', setSoundEnabled: 'function', onAudioReady: 'function', audioState: 'function',
+    audioCtx: 'function', testSilentLoop: 'function', sfx: 'object' };
+  const API_M = { playMusic: 'function', stopMusic: 'function', setMusicEnabled: 'function', resumeMusic: 'function',
+    playJingle: 'function', MUSIC_TRACKS: 'object', JINGLE_NAMES: 'object', musicNow: 'function' };
+  for (const [k, t] of Object.entries(API_A)) if (typeof A[k] !== t) errors.push(`audio.js ${k} is ${typeof A[k]}, want ${t}`);
+  for (const [k, t] of Object.entries(API_M)) if (typeof M[k] !== t) errors.push(`music.js ${k} is ${typeof M[k]}, want ${t}`);
+  for (const n of SFX) if (typeof A.sfx[n] !== 'function') errors.push(`sfx.${n} missing`);
+  if (JSON.stringify(M.MUSIC_TRACKS) !== JSON.stringify(['title', 'home', 'battle', 'boss', 'dungeon'])) errors.push(`MUSIC_TRACKS ${M.MUSIC_TRACKS}`);
+  if (JSON.stringify(M.JINGLE_NAMES) !== JSON.stringify(['win', 'lose', 'evolve', 'levelup', 'recruit'])) errors.push(`JINGLE_NAMES ${M.JINGLE_NAMES}`);
+
+  const chk = attempt('musicSelfCheck', () => M.musicSelfCheck());
+  if (chk) { for (const p of chk.problems) errors.push(`music: ${p}`); report.info = chk.info; }
+
+  let readyCalled = false;
+  A.onAudioReady(() => { readyCalled = true; });
+  attempt('unlockAudio', () => A.unlockAudio());
+  for (let i = 0; i < 40 && A.audioState() !== 'running'; i++) await sleep(50);
+  report.state = A.audioState();
+  report.readyCalled = readyCalled;
+  report.silentLoop = attempt('testSilentLoop', () => A.testSilentLoop());
+
+  // every effect, hit() with every type (and an unknown one), then a storm to exercise throttling
+  for (const n of SFX) {
+    if (n === 'hit') {
+      for (const t of TYPES) attempt(`sfx.hit(${t})`, () => A.sfx.hit(t));
+      attempt('sfx.hit(unknown)', () => A.sfx.hit('unknown'));
+    } else attempt(`sfx.${n}`, () => A.sfx[n]());
+    report.sfx++;
+    await sleep(30);
+  }
+  attempt('hit storm', () => {
+    for (let i = 0; i < 300; i++) A.sfx.hit(TYPES[i % 5]);
+    for (let i = 0; i < 30; i++) { A.sfx.crit(); A.sfx.ko(); A.sfx.boom(); A.sfx.zap(); A.sfx.burn(); }
+  });
+  attempt('sound off', () => { A.setSoundEnabled(false); A.sfx.tap(); A.sfx.hit('fire'); A.setSoundEnabled(true); });
+
+  // every track: start it, let the scheduler run, ask again (must be a no-op)
+  for (const name of M.MUSIC_TRACKS) {
+    attempt(`playMusic(${name})`, () => M.playMusic(name));
+    await sleep(400);
+    attempt(`playMusic(${name}) again`, () => M.playMusic(name));
+    report.tracks[name] = attempt('musicNow', () => M.musicNow());
+  }
+  // jingles: the 'duck' ones over running music first, then win/lose (which stop it)
+  attempt('playMusic(battle)', () => M.playMusic('battle'));
+  await sleep(200);
+  for (const name of ['evolve', 'levelup', 'recruit', 'win', 'lose']) {
+    attempt(`playJingle(${name})`, () => M.playJingle(name));
+    await sleep(300);
+    report.jingles[name] = { musicAfter: attempt('musicNow', () => M.musicNow()) };
+  }
+  attempt('playJingle(unknown)', () => M.playJingle('nope'));
+  attempt('playMusic(unknown)', () => M.playMusic('nope'));
+  attempt('music toggles', () => {
+    M.setMusicEnabled(false);
+    M.playMusic('home');
+    M.setMusicEnabled(true);
+    M.resumeMusic();
+  });
+  await sleep(200);
+  attempt('stopMusic', () => M.stopMusic());
+  report.afterStop = attempt('musicNow', () => M.musicNow());
+
+  report.ok = errors.length === 0;
+  out.textContent = JSON.stringify(report, null, 1);
+}
+
+autotest().catch(e => {
+  errors.push(`autotest: ${msg(e)}`);
+  out.textContent = JSON.stringify({ ok: false, errors }, null, 1);
+});
+</script>
+</body>
+</html>
