@@ -2,7 +2,7 @@
 // maker (stages.js), the bot and the balance tool all read these, so a change here is
 // measured the same way it is played.
 
-export const VERSION = '1.0.1';
+export const VERSION = '1.0.2';
 export const GAME_KEY = 'penta'; // localStorage prefix: penta.slot.1 … penta.prefs
 
 // ---- types and 상성 ----------------------------------------------------------------------

@@ -1,7 +1,7 @@
 // Offline support. Online: always ask the server first, so a new version shows up on the
 // very next launch. Offline (or a server slower than 4s): use the cached copy.
 
-const CACHE = 'penta-1.0.1'; // keep in sync with VERSION in js/data.js
+const CACHE = 'penta-1.0.2'; // keep in sync with VERSION in js/data.js
 const ASSETS = [
   './',
   './index.html',
@@ -16,6 +16,11 @@ const ASSETS = [
   './js/save.js',
   './js/monsters.js',
   './js/sprites.js',
+  './js/adult/grass.js',
+  './js/adult/rock.js',
+  './js/adult/elec.js',
+  './js/adult/water.js',
+  './js/adult/fire.js',
   './js/render.js',
   './js/battle-ui.js',
   './js/screens.js',

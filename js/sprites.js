@@ -7,6 +7,13 @@
 // sisters" of it (same body plan and role weapon, different decorations, pattern and colours),
 // chosen through the per-species option lists in SIBS so each one has a clear identity.
 
+import { ADULT_GRASS } from './adult/grass.js';
+import { ADULT_ROCK } from './adult/rock.js';
+import { ADULT_ELEC } from './adult/elec.js';
+import { ADULT_WATER } from './adult/water.js';
+import { ADULT_FIRE } from './adult/fire.js';
+// Grown-up forms (Lv10+, 6차): key 'type_role' → fn(S, H). Missing keys use SPECIES.
+const ADULTS = { ...ADULT_GRASS, ...ADULT_ROCK, ...ADULT_ELEC, ...ADULT_WATER, ...ADULT_FIRE };
 export const TYPE_KEYS = ['grass', 'rock', 'elec', 'water', 'fire'];
 export const ROLE_KEYS = ['guard', 'attack', 'shooter', 'cannon'];
 
@@ -28,6 +35,18 @@ const COPPER = '#e08440';
 // Body scale per stage (Lv1, Lv5, Lv10, Lv15, Lv20): babies are smaller, but the body plan
 // changes too, so size is only part of the evolution.
 const STAGE_K = [0.64, 0.73, 0.82, 0.91, 1.0];
+// Art level (6차: the player is in elementary school, not kindergarten). From this stage on a
+// monster gets sharp eyes with a coloured iris, no blush, small mouths and crisp cel shading;
+// below it, the babies keep the round, soft look.
+let COOL_FROM = 2;
+let ADULT = true; // grown-up forms with grown-up bodies (6차 sample: only some species so far)
+const IRIS = { grass: '#ffb02e', rock: '#3ec4ff', elec: '#2f9dff', water: '#ffcf3a', fire: '#ffe14a' };
+export function setArtStyle({ coolFrom, adult } = {}) {
+  if (coolFrom !== undefined) COOL_FROM = coolFrom;
+  if (adult !== undefined) ADULT = adult;
+  SPRITES.clear(); TOPS.clear(); spritePx = 0;
+}
+const cool = S => S.st >= COOL_FROM;
 const TAU = Math.PI * 2;
 
 // ---- colour and path helpers ------------------------------------------------------------------
@@ -102,12 +121,19 @@ const NO_PATS = [];
 // Body with gradient, a shine and (from Lv10) spots. `pat` adds a sibling's own pattern
 // (see pattern()) clipped to the same body.
 function bodyPart(S, path, y0, y1, hl, spots = [], fill, pat, stroke = true) {
-  const c = S.ctx, T = S.T;
-  c.beginPath(); path(c); c.fillStyle = fill || skin(S, y0, y1); c.fill();
+  const c = S.ctx, T = S.T, C = cool(S);
+  c.beginPath(); path(c); c.fillStyle = fill || (C ? lin(c, y0, y1, [T.light, T.body, T.body]) : skin(S, y0, y1)); c.fill();
   c.save(); c.beginPath(); path(c); c.clip();
   const pats = pat ? [].concat(pat) : NO_PATS;
   for (const p of pats) pattern(S, p);
-  if (hl) { c.fillStyle = 'rgba(255,255,255,0.35)'; c.beginPath(); c.ellipse(hl[0], hl[1], hl[2] * 1.3, hl[2] * 0.75, -0.5, 0, 7); c.fill(); }
+  if (C) {
+    // cel shading, light from the upper left: a hard-edged shadow on the lower right and a
+    // thin bright rim on the upper left (the part outside a shifted copy of the body)
+    const off = Math.max(2, (y1 - y0) * 0.13);
+    const crescent = (dx, dy, col) => { c.fillStyle = col; c.beginPath(); c.rect(-400, -400, 800, 800); c.save(); c.translate(dx, dy); path(c); c.restore(); c.fill('evenodd'); };
+    crescent(-off * 0.55, -off, hexA(T.dark, 0.42));
+    crescent(off * 0.3, off * 0.45, hexA(T.light, 0.55));
+  } else if (hl) { c.fillStyle = 'rgba(255,255,255,0.35)'; c.beginPath(); c.ellipse(hl[0], hl[1], hl[2] * 1.3, hl[2] * 0.75, -0.5, 0, 7); c.fill(); }
   if (S.st >= 2 && !pats.some(p => p.noSpots)) {
     c.fillStyle = hexA(T.dark, 0.5);
     for (const [sx, sy, sr] of spots) { c.beginPath(); c.ellipse(sx, sy, sr, sr * 0.8, 0, 0, 7); c.fill(); }
@@ -134,6 +160,7 @@ function glow(S, x, y, r, col = '255,245,170') {
 
 // ---- faces ---------------------------------------------------------------------------------
 function eyes(S, cx, cy, sc, mood, mouth = true) {
+  if (cool(S)) { coolEyes(S, cx, cy, sc, mood, mouth); return; }
   const c = S.ctx;
   const pts = [[cx - 7 * sc, cy], [cx + 8 * sc, cy]];
   c.save();
@@ -167,9 +194,52 @@ function eyes(S, cx, cy, sc, mood, mouth = true) {
     c.beginPath(); c.arc(mx, my - 1.5 * sc, 3.4 * sc, 0.2, Math.PI - 0.2); c.stroke();
   }
 }
+// Grown-up eyes: almond-shaped, slanted up at the outer corner, a coloured iris looking ahead,
+// a heavy upper lid and a brow; no blush. Mouths are small (a line, or a fang when angry).
+function coolEyes(S, cx, cy, sc, mood, mouth) {
+  const c = S.ctx, iris = S.V.iris || IRIS[S.type] || '#ffd23a';
+  const k = sc * (S.st >= 4 ? 0.92 : 1);
+  const w = 6.4 * k, h = 4.4 * k;
+  const slant = mood === 'calm' || mood === 'o' ? 0.12 : 0.32;
+  for (const [ex, side] of [[cx - 7 * sc, -1], [cx + 8 * sc, 1]]) {
+    const ey = cy + 0.5 * sc;
+    const inX = ex - side * w, outX = ex + side * w;
+    const inY = ey + h * 0.25, outY = ey - h * slant * 2;
+    const almond = c2 => { c2.moveTo(inX, inY); c2.quadraticCurveTo(ex, ey - h * 1.55, outX, outY); c2.quadraticCurveTo(ex + side * w * 0.2, ey + h * 1.25, inX, inY); c2.closePath(); };
+    c.beginPath(); almond(c); c.fillStyle = WHITE; c.fill();
+    c.save(); c.beginPath(); almond(c); c.clip();
+    const ix = ex + w * 0.28, iy = ey - h * 0.05, ir = h * 1.05;
+    c.fillStyle = lin(c, iy - ir, iy + ir, [hexA(iris, 1), iris, OUT]); c.beginPath(); c.arc(ix, iy, ir, 0, TAU); c.fill();
+    c.fillStyle = OUT; c.beginPath(); c.ellipse(ix + w * 0.05, iy, ir * 0.42, ir * 0.62, 0, 0, TAU); c.fill();
+    c.fillStyle = WHITE; c.beginPath(); c.arc(ix - ir * 0.35, iy - ir * 0.4, ir * 0.28, 0, TAU); c.fill();
+    c.restore();
+    c.strokeStyle = OUT; c.lineCap = 'round'; c.lineJoin = 'round';
+    c.lineWidth = 0.9 * sc; c.beginPath(); almond(c); c.stroke();
+    c.lineWidth = 2.2 * sc; c.beginPath(); c.moveTo(inX, inY); c.quadraticCurveTo(ex, ey - h * 1.55, outX, outY); c.stroke();
+    if (mood === 'angry' || mood === 'determined') {
+      const by = ey - h * 1.75, drop = mood === 'angry' ? h * 0.9 : h * 0.35;
+      c.lineWidth = 2.4 * sc; c.beginPath();
+      c.moveTo(ex + side * w * 1.1, by - drop * 0.6); c.lineTo(ex - side * w * 0.9, by + drop * 0.6); c.stroke();
+    }
+  }
+  if (!mouth) return;
+  const mx = cx + 2 * sc, my = cy + 9.5 * sc;
+  c.strokeStyle = OUT; c.lineWidth = 1.8 * sc; c.lineCap = 'round';
+  if (mood === 'o') { c.fillStyle = OUT; c.beginPath(); c.ellipse(mx, my, 2 * sc, 2.4 * sc, 0, 0, TAU); c.fill(); return; }
+  c.beginPath(); c.moveTo(mx - 4 * sc, my); c.quadraticCurveTo(mx, my + (mood === 'calm' ? 1 : -0.6) * sc, mx + 4 * sc, my - 0.4 * sc); c.stroke();
+  if (mood === 'angry') { c.fillStyle = WHITE; c.beginPath(); c.moveTo(mx + 1 * sc, my - 0.3 * sc); c.lineTo(mx + 3.4 * sc, my - 0.5 * sc); c.lineTo(mx + 2.3 * sc, my + 2.8 * sc); c.closePath(); c.fill(); c.lineWidth = 0.8 * sc; c.stroke(); }
+}
 function eyeBall(S, x, y, r) {
   shape(S, ell(x, y, r, r), WHITE);
   const c = S.ctx;
+  if (cool(S)) { // a coloured iris and a small pupil, like the other grown-up eyes
+    const iris = S.V.iris || IRIS[S.type] || '#ffd23a';
+    c.fillStyle = iris; c.beginPath(); c.arc(x + r * 0.25, y, r * 0.62, 0, TAU); c.fill();
+    c.fillStyle = OUT; c.beginPath(); c.ellipse(x + r * 0.3, y, r * 0.26, r * 0.4, 0, 0, TAU); c.fill();
+    c.fillStyle = WHITE; c.beginPath(); c.arc(x + r * 0.05, y - r * 0.3, r * 0.18, 0, TAU); c.fill();
+    c.strokeStyle = OUT; c.lineWidth = r * 0.35; c.beginPath(); c.arc(x, y, r * 0.92, Math.PI * 1.1, Math.PI * 1.95); c.stroke();
+    return;
+  }
   c.fillStyle = OUT; c.beginPath(); c.ellipse(x + r * 0.2, y + r * 0.05, r * 0.55, r * 0.65, 0, 0, 7); c.fill();
   c.fillStyle = WHITE; c.beginPath(); c.arc(x, y - r * 0.25, r * 0.22, 0, 7); c.fill();
 }
@@ -699,6 +769,106 @@ function emblem(S, kind, x, y, r) {
 }
 
 // ---- the 20 creatures (facing right, feet at y = 0, about 100 units tall at Lv20) -----------
+
+// ---- grown-up bodies (6차) --------------------------------------------------------------------
+// A side-view eye for heads drawn in profile: almond, slanted, a glowing iris, a brow ridge.
+function sideEye(S, x, y, sc, mood = 'angry') {
+  const c = S.ctx, iris = S.V.iris || IRIS[S.type] || '#ffd23a';
+  const w = 5.2 * sc, h = 3.4 * sc;
+  const almond = c2 => { c2.moveTo(x - w, y + h * 0.2); c2.quadraticCurveTo(x - w * 0.1, y - h * 1.5, x + w, y - h * 0.7); c2.quadraticCurveTo(x + w * 0.2, y + h * 1.2, x - w, y + h * 0.2); c2.closePath(); };
+  c.beginPath(); almond(c); c.fillStyle = WHITE; c.fill();
+  c.save(); c.beginPath(); almond(c); c.clip();
+  const ix = x + w * 0.3, iy = y - h * 0.2, ir = h * 1.05;
+  const g = c.createRadialGradient(ix, iy, 0, ix, iy, ir); g.addColorStop(0, '#fffbe0'); g.addColorStop(0.35, iris); g.addColorStop(1, OUT);
+  c.fillStyle = g; c.beginPath(); c.arc(ix, iy, ir, 0, TAU); c.fill();
+  c.fillStyle = OUT; c.beginPath(); c.ellipse(ix + w * 0.08, iy, ir * 0.3, ir * 0.75, 0, 0, TAU); c.fill();
+  c.fillStyle = WHITE; c.beginPath(); c.arc(ix - ir * 0.35, iy - ir * 0.35, ir * 0.22, 0, TAU); c.fill();
+  c.restore();
+  c.strokeStyle = OUT; c.lineCap = 'round'; c.lineJoin = 'round';
+  c.lineWidth = 0.9 * sc; c.beginPath(); almond(c); c.stroke();
+  c.lineWidth = 2.3 * sc; c.beginPath(); c.moveTo(x - w, y + h * 0.2); c.quadraticCurveTo(x - w * 0.1, y - h * 1.5, x + w, y - h * 0.7); c.stroke();
+  // brow ridge: a hard line over the eye that tilts down toward the snout
+  c.lineWidth = 2.6 * sc; c.beginPath(); c.moveTo(x - w * 1.2, y - h * (mood === 'angry' ? 2.2 : 1.9)); c.lineTo(x + w * 1.15, y - h * (mood === 'angry' ? 1.05 : 1.6)); c.stroke();
+}
+// claws: n small ivory hooks at a foot or hand pointing along ang
+function claws(S, x, y, n, len, ang = 0) {
+  const c = S.ctx;
+  for (let i = 0; i < n; i++) {
+    const a = ang + (i - (n - 1) / 2) * 0.35;
+    c.save(); c.translate(x, y); c.rotate(a);
+    shape(S, c2 => { c2.moveTo(0, -len * 0.28); c2.quadraticCurveTo(len * 0.8, -len * 0.3, len, len * 0.25); c2.quadraticCurveTo(len * 0.55, len * 0.05, 0, len * 0.28); c2.closePath(); }, IVORY);
+    c.restore();
+  }
+}
+// a ridge of small spikes along a list of [x, y, angle] points
+function ridge(S, pts, size, cols) {
+  for (const [x, y, a] of pts) spike(S, x, y, size, a, cols || [S.T.light, S.T.dark, S.T.dark]);
+}
+
+// 🔥 불 · 어택, grown up (Lv10+): a lean, forward-leaning dragon with a small head on a long
+// neck, a long snout, swept-back horns, digitigrade legs with claws and (Lv15+) wings.
+function dragonAdult(S) {
+  const T = S.T, s = S.st, c = S.ctx, V = S.V, horn = V.horn || 'twin', wk = V.wing || 'bat';
+  const Hh = [0, 0, 62, 74, 86][s];
+  const hipX = -8, hipY = -Hh * 0.36, chX = 9, chY = -Hh * 0.6;
+  const hr = 7.5 + s * 1.3, hx = chX + 17 + s, hy = -Hh * 0.9;
+  // wings behind everything
+  if (s >= 3) {
+    const wl = s === 3 ? 46 : 70, wa = s === 3 ? -2.35 : -2.2;
+    if (wk === 'feather') { featherFan(S, chX - 8, chY - 4, wl * 0.7, wa - 0.7, s === 3 ? 4 : 6, 0.65, V.plume || [T.light, T.acc2, T.body]); featherFan(S, chX - 6, chY - 6, wl * 0.9, wa - 0.25, s === 3 ? 4 : 6, 0.7, V.plume || [T.light, T.acc2, T.body]); }
+    else if (wk === 'flame') { c.save(); c.translate(chX - 6, chY - 4); c.rotate(wa + Math.PI / 2 + 0.25); flame(S, 0, 4, wl, wl * 0.22, -wl * 0.12, ['#ffe34a', '#ff9a26', '#e0401a']); c.restore(); }
+    else { batWing(S, chX - 10, chY - 2, wl * 0.8, wa - 0.35, V.wingCols); batWing(S, chX - 6, chY - 4, wl, wa, V.wingCols); }
+  }
+  // tail: thick at the hips, a long S to a point, with its tip
+  const tail = [[hipX - 2, hipY + 2], [hipX - 18 - s * 2, hipY + Hh * 0.14], [hipX - 34 - s * 4, hipY + Hh * 0.08], [hipX - 46 - s * 5, hipY - Hh * 0.1]];
+  shape(S, tapered(tail, [Hh * 0.22, Hh * 0.15, Hh * 0.08, 3]), skin(S, hipY - Hh * 0.2, 0));
+  const [tx, ty] = tail[3];
+  if (V.tip === 'spade') shape(S, c2 => { c2.moveTo(tx + 3, ty + 2); c2.quadraticCurveTo(tx - 6, ty + 4, tx - 10, ty - 3); c2.quadraticCurveTo(tx - 4, ty - 6, tx - 1, ty - 12); c2.quadraticCurveTo(tx + 1, ty - 4, tx + 3, ty + 2); c2.closePath(); }, lin(c, ty - 12, ty + 2, [T.light, T.body, T.dark]));
+  else if (V.tip === 'star') shape(S, starP(tx - 3, ty - 5, 8, 4), lin(c, ty - 13, ty + 3, [WHITE, GOLD, GOLD_D]));
+  else flame(S, tx + 1, ty + 3, 14 + s * 2, 5, -6);
+  // far leg (darker), digitigrade: thigh forward, shin back, long foot
+  const leg = (dx, col) => {
+    shape(S, tapered([[hipX + 2 + dx, hipY + 4], [hipX + 10 + dx, -Hh * 0.18], [hipX + 2 + dx, -Hh * 0.06], [hipX + 9 + dx, -2]], [Hh * 0.21, Hh * 0.13, Hh * 0.09, Hh * 0.08]), col);
+    claws(S, hipX + 12 + dx, -2, 3, 4 + s * 0.6, 0.2);
+  };
+  leg(-6, T.dark);
+  // the leaning torso with belly plates and a ridge of spikes down the back
+  const torso = tapered([[hipX - 6, hipY + 2], [hipX + 4, hipY - Hh * 0.07], [chX, chY]], [Hh * 0.36, Hh * 0.4, Hh * 0.32]);
+  const ridgePts = [];
+  for (let i = 0; i < 3 + Math.floor(s / 2); i++) { const f = i / (2 + Math.floor(s / 2)); ridgePts.push([hipX - 8 + f * (chX - hipX + 2), hipY - Hh * 0.17 - f * Hh * 0.2, -0.75 + f * 0.3]); }
+  if (V.plates) ridge(S, ridgePts, 0.42 + s * 0.06, [T.light, T.acc2, T.dark]); else ridge(S, ridgePts, 0.3 + s * 0.04, [T.body, T.dark, T.dark]);
+  bodyPart(S, torso, chY - Hh * 0.2, hipY + Hh * 0.2, null, [[hipX - 2, hipY - 4, 3], [hipX + 6, hipY - 10, 2.5]], undefined, patIn(S, [hipX - 20, chY - 12, chX + 12, hipY + 14]));
+  const belly = tapered([[hipX + 5, hipY + Hh * 0.12], [hipX + 13, hipY - Hh * 0.04], [chX + 7, chY + Hh * 0.08]], [Hh * 0.12, Hh * 0.15, Hh * 0.12]);
+  c.save(); c.beginPath(); torso(c); c.clip(); c.beginPath(); belly(c); c.fillStyle = V.belly || T.light; c.fill();
+  c.strokeStyle = hexA(T.dark, 0.55); c.lineWidth = S.lw * 0.55;
+  for (let i = 1; i < 5; i++) { const f = i / 5, px = hipX + 5 + f * (chX + 2 - hipX - 5), py = hipY + Hh * 0.12 + f * (chY + Hh * 0.08 - hipY - Hh * 0.12); c.beginPath(); c.moveTo(px - 5, py - 1); c.lineTo(px + 6, py + 2); c.stroke(); }
+  c.restore();
+  leg(2, T.body);
+  // neck, skull and long snout with one outline
+  const neck = tapered([[chX - 3, chY + 3], [chX + 7, chY - Hh * 0.15], [hx - 3, hy + 2]], [Hh * 0.2, Hh * 0.15, Hh * 0.13]);
+  const skull = ell(hx, hy, hr * 1.05, hr * 0.82);
+  const snout = tapered([[hx + hr * 0.2, hy + hr * 0.12], [hx + hr * 1.05, hy + hr * 0.26], [hx + hr * 1.85, hy + hr * 0.34]], [hr * 1.15, hr * 0.82, hr * 0.5]);
+  if (horn === 'crest') featherFan(S, hx - hr * 0.6, hy - hr * 0.3, 10 + s * 4, -Math.PI * 0.75, 3 + Math.min(s, 2), 0.8, V.crestCols || V.plume);
+  else { flame(S, hx - hr * 1.1, hy + hr * 0.4, 12 + s * 3, 5, -9); flame(S, chX + 2, chY - Hh * 0.08, 10 + s * 2, 4, -8); }
+  if (horn === 'twin') for (const k of [0, 1]) shape(S, tapered([[hx - hr * 0.1 - k * 3, hy - hr * 0.55], [hx - hr * 1.0 - k * 3, hy - hr * 1.15 - k * 2], [hx - hr * 2.1 - k * 2, hy - hr * 1.25 - k * 3]], [hr * 0.42, hr * 0.26, 1]), lin(c, hy - hr * 1.5, hy, [WHITE, IVORY, '#d9c49a']));
+  merged(S, [{ p: neck, f: skin(S, hy, chY) }, { p: skull, draw: () => bodyPart(S, skull, hy - hr, hy + hr, null, [], undefined, undefined, false) }, { p: snout, f: skin(S, hy - hr * 0.3, hy + hr) }]);
+  // jaw, nostril and a fang
+  line(S, [[hx + hr * 0.35, hy + hr * 0.62], [hx + hr * 1.2, hy + hr * 0.58], [hx + hr * 1.75, hy + hr * 0.5]], S.lw * 0.75);
+  shape(S, poly([[hx + hr * 1.25, hy + hr * 0.56], [hx + hr * 1.42, hy + hr * 0.55], [hx + hr * 1.32, hy + hr * 0.85]]), WHITE);
+  shape(S, ell(hx + hr * 1.62, hy + hr * 0.1, 1.4, 1), OUT, false);
+  if (horn === 'curl') curlHorn(S, hx - hr * 0.7, hy - hr * 0.35, 5 + s * 2, -1, s === 4 ? [WHITE, GOLD, GOLD_D] : null);
+  if (horn === 'unicorn') narwhalHorn(S, hx + hr * 0.55, hy - hr * 0.6, 9 + s * 5, 0.7);
+  if (horn === 'spikes') for (let i = 0; i < 3; i++) spike(S, hx - hr * 0.7 + i * hr * 0.55, hy - hr * 0.7 + Math.abs(i - 1) * 1.5, 0.3 + s * 0.07, -1.0 + i * 0.35, [IVORY, '#d9c49a', '#a08a60']);
+  sideEye(S, hx + hr * 0.32, hy - hr * 0.12, 0.78 + s * 0.05);
+  // the arm reaching forward with claws
+  shape(S, tapered([[chX + 1, chY + 5], [chX + 9, chY + 13], [chX + 17, chY + 11]], [Hh * 0.13, Hh * 0.1, Hh * 0.08]), T.body);
+  claws(S, chX + 18, chY + 11, 3, 5 + s * 0.6, 0.1);
+}
+
+// Everything the grown-up drawings in js/adult/*.js may use (they get it as `H` when called,
+// so those files import nothing and there is no import cycle).
+const H = { OUT, WHITE, IVORY, CHEEK, GOLD, GOLD_D, METAL, WOOD, BRONZE, SHELL, VOLC, COPPER, IRIS, cool, TAU, hexA, lin, ell, poly, rr, egg, tapered, ngon, shape, union, merged, line, skin, bodyPart, rock, glow, eyes, coolEyes, eyeBall, leaf, flower, flame, bolt, crystal, CRYS_BLUE, spike, sparks, feet, scallop, spiral, batWing, featherFan, ears, pattern, starP, heartP, CRYS_PURPLE, CRYS_PINK, CRYS_GREEN, CRYS_AMBER, CRYS_RED, patIn, CAP_RED, PINE, spines, mushCap, mushroom, pineTree, cactus, fern, lure, lanternPod, PETAL, leafKind, clover, tassel, tendril, puff, berries, bez, BULBS, clipPat, mossCap, pebble, bricks, curlHorn, shellMarks, conch, CORAL, coral, sawSnout, narwhalHorn, iceShard, plumeCrest, crownShape, emblem, sideEye, claws, ridge };
+
 const SPECIES = {
   // 🌿 풀 · 가드 — a seed that becomes a turtle with a plant growing on its shell.
   // Siblings: V.top = the plant (tree, shroom, cactus, lantern, pine), V.shell/V.shellPat = the
@@ -1336,6 +1506,35 @@ const SPECIES = {
       shape(S, ell(4, -11, 9, 6), V.muzzle || T.light, false);
       eyes(S, 3, -18, 1, 'angry'); return;
     }
+    if (ADULT && s >= 2) {
+      // Grown up (Lv10+): a lean wolf on long running legs, a small head with a long muzzle,
+      // tall ears, a fur ruff and a lightning tail.
+      const Lg = [0, 0, 24, 28, 31][s], bw2 = [0, 0, 25, 28, 31][s], bh2 = [0, 0, 9.5, 10.5, 11.5][s];
+      const by = -Lg - bh2 * 0.6, hipX = -bw2 * 0.7, shX = bw2 * 0.6;
+      tail(hipX - 2, by - 3, [0, 0, 1.0, 1.25, 1.6][s], -1.15);
+      if (s === 4) for (const dy of [-6, 3, 12]) line(S, [[hipX - 40, by + dy], [hipX - 20, by + dy]], S.lw * 0.8, hexA(WHITE, 0.9));
+      const legP = (x0, y0, k, a) => tapered([[x0, y0 - 2], [x0 + a * 4, y0 + Lg * 0.45], [x0 - a * 2, -Lg * 0.18], [x0 + a * 3, -1]], [12 * k, 7 * k, 5 * k, 6 * k]);
+      shape(S, legP(hipX + 3, by + 2, 1, -1), T.dark); shape(S, legP(shX - 1, by + 2, 0.95, 1), T.dark);
+      const body = tapered([[hipX - 4, by - 1], [0, by - 2], [shX + 2, by - 4]], [bh2 * 2.1, bh2 * 1.8, bh2 * 2.2]);
+      bodyPart(S, body, by - bh2, by + bh2, null, [[hipX + 4, by - 3, 3], [0, by - 4, 2.5]], undefined, patIn(S, [hipX - 8, by - bh2 - 2, shX + 8, by + bh2]));
+      shape(S, legP(hipX + 7, by + 3, 1.05, 1), T.body); shape(S, legP(shX + 4, by + 3, 1, -1), T.body);
+      const hr = 7.5 + s, hx = shX + 15 + s, hy = by - bh2 - 7 - s;
+      // a fur ruff behind the neck (or the mane siblings' spiky lightning mane)
+      if (V.mane) { const mr = hr * 1.7; shape(S, starP(hx - 3, hy + 3, mr, mr * 0.7, 9 + s * 2, s * 0.2), maneCol()); }
+      else shape(S, starP(hx - hr * 0.9, hy + hr * 0.9, hr * 1.25, hr * 0.85, 7 + s, 0.5), lin(c, hy - hr, hy + hr * 2, [WHITE, T.light]));
+      if (V.ears === 'round') roundEars(hx - 2, hy - hr * 0.7, 0.5 + s * 0.06);
+      else for (const [dx, a] of [[-4, -0.35], [1, -0.05]]) { c.save(); c.translate(hx + dx, hy - hr * 0.55); c.rotate(a); shape(S, poly([[-4, 2], [0, -hr * 1.5 * (V.earK || 1)], [4, 2]]), lin(c, -hr * 1.5, 2, [T.light, T.body])); shape(S, poly([[-1.8, 0], [0, -hr * 1.0 * (V.earK || 1)], [1.8, 0]]), T.dark, false); c.restore(); }
+      const neck = tapered([[shX - 4, by - 2], [shX + 5, by - bh2 - 2], [hx - 2, hy + 2]], [bh2 * 2.1, bh2 * 1.6, hr * 1.4]);
+      const skull = ell(hx, hy, hr * 1.05, hr * 0.85);
+      const muz = tapered([[hx + hr * 0.15, hy + hr * 0.15], [hx + hr * 1.0, hy + hr * 0.32], [hx + hr * 1.75, hy + hr * 0.42]], [hr * 1.05, hr * 0.7, hr * 0.42]);
+      merged(S, [{ p: neck, f: T.body }, { p: skull, draw: () => bodyPart(S, skull, hy - hr, hy + hr, null, [], undefined, patIn(S, [hx - hr, hy - hr, hx + hr, hy - hr * 0.1], 'headPat'), false) }, { p: muz, f: V.muzzle || T.light }]);
+      if (V.cheeks) for (const k of [0, 1]) shape(S, poly([[hx - hr * 0.5, hy + hr * 0.2 + k * 4], [hx - hr * 1.15, hy + hr * 0.6 + k * 4], [hx - hr * 0.35, hy + hr * 0.6 + k * 4]]), T.light);
+      shape(S, ell(hx + hr * 1.75, hy + hr * 0.3, 2, 1.6), OUT, false);
+      line(S, [[hx + hr * 0.6, hy + hr * 0.68], [hx + hr * 1.6, hy + hr * 0.62]], S.lw * 0.7);
+      if (s === 4) bolt(S, hx - 1, hy - hr * 0.55, 0.42, 0.6, [WHITE, T.light, T.body]);
+      sideEye(S, hx + hr * 0.35, hy - hr * 0.1, 0.72 + s * 0.05);
+      return;
+    }
     const L = [0, 9, 11, 13, 14][s], bw = [0, 17, 22, 26, 30][s], bh = [0, 11, 12.5, 14, 15][s];
     const cy = -L - bh;
     tail(-bw + 2, cy - 2, [0, 0.8, 1.0, 1.25, 1.6][s]);
@@ -1771,6 +1970,7 @@ const SPECIES = {
   // Siblings: V.horn = twin / curl / crest / unicorn / spikes, V.wing = bat / feather / flame,
   // V.tip = tail tip, V.plates, V.pat.
   fire_attack(S) {
+    if (ADULT && S.st >= 2) { dragonAdult(S); return; }
     const T = S.T, s = S.st, c = S.ctx, V = S.V, horn = V.horn || 'twin', wk = V.wing || 'bat';
     const tailTip = (x, y, h, w, lean) => {
       if (V.tip === 'spade') shape(S, c2 => { c2.moveTo(x + 3, y + 2); c2.quadraticCurveTo(x - h * 0.2, y + h * 0.3, x - h * 0.55, y - h * 0.05); c2.quadraticCurveTo(x - h * 0.25, y - h * 0.4, x - h * 0.05, y - h * 0.75); c2.quadraticCurveTo(x + h * 0.05, y - h * 0.3, x + 3, y + 2); c2.closePath(); }, lin(c, y - h, y + 2, [T.light, T.body, T.dark]));
@@ -2214,7 +2414,10 @@ function drawRaw(c, m, x, y, size, o, part = 'all') {
   c.save(); c.translate(x, y); c.scale(S.k * (o.dir < 0 ? -1 : 1), S.k);
   const aura = (o.aura ?? S.st === 4) && part !== 'body';
   if (aura) drawAura(c, S);
-  if (part !== 'aura') SPECIES[S.key](S);
+  if (part !== 'aura') {
+    const grown = ADULT && S.st >= 2 && ADULTS[S.key];
+    if (grown) grown(S, H); else SPECIES[S.key](S);
+  }
   c.restore();
 }
 
